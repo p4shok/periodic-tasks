@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -27,10 +28,17 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recurrence, err := req.Recurrence.toDomain()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
 	created, err := h.usecase.Create(r.Context(), taskusecase.CreateInput{
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  recurrence,
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -69,10 +77,17 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recurrence, err := req.Recurrence.toDomain()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
 	updated, err := h.usecase.Update(r.Context(), id, taskusecase.UpdateInput{
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  recurrence,
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -112,6 +127,27 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+func (h *TaskHandler) Generate(w http.ResponseWriter, r *http.Request) {
+	from, to, err := getDateRangeFromRequest(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	tasks, err := h.usecase.Generate(r.Context(), from, to)
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+
+	response := make([]taskDTO, 0, len(tasks))
+	for i := range tasks {
+		response = append(response, newTaskDTO(&tasks[i]))
+	}
+
+	writeJSON(w, http.StatusCreated, response)
+}
+
 func getIDFromRequest(r *http.Request) (int64, error) {
 	rawID := mux.Vars(r)["id"]
 	if rawID == "" {
@@ -139,6 +175,28 @@ func decodeJSON(r *http.Request, dst any) error {
 	}
 
 	return nil
+}
+
+func getDateRangeFromRequest(r *http.Request) (time.Time, time.Time, error) {
+	const layout = "2006-01-02"
+
+	rawFrom := r.URL.Query().Get("from")
+	rawTo := r.URL.Query().Get("to")
+	if rawFrom == "" || rawTo == "" {
+		return time.Time{}, time.Time{}, errors.New("from and to query params are required in YYYY-MM-DD format")
+	}
+
+	from, err := time.Parse(layout, rawFrom)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("invalid from date")
+	}
+
+	to, err := time.Parse(layout, rawTo)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("invalid to date")
+	}
+
+	return from, to, nil
 }
 
 func writeUsecaseError(w http.ResponseWriter, err error) {

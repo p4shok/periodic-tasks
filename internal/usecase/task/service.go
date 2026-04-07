@@ -22,7 +22,8 @@ func NewService(repo Repository) *Service {
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (*taskdomain.Task, error) {
-	normalized, err := validateCreateInput(input)
+	now := s.now()
+	normalized, err := validateCreateInput(input, now)
 	if err != nil {
 		return nil, err
 	}
@@ -31,8 +32,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*taskdomain.Ta
 		Title:       normalized.Title,
 		Description: normalized.Description,
 		Status:      normalized.Status,
+		Recurrence:  normalized.Recurrence,
 	}
-	now := s.now()
+	model.Kind = taskdomain.KindStandard
+	if model.Recurrence != nil {
+		model.Kind = taskdomain.KindRecurringTemplate
+	}
 	model.CreatedAt = now
 	model.UpdatedAt = now
 
@@ -42,6 +47,57 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*taskdomain.Ta
 	}
 
 	return created, nil
+}
+
+func (s *Service) Generate(ctx context.Context, from, to time.Time) ([]taskdomain.Task, error) {
+	from = normalizeDate(from)
+	to = normalizeDate(to)
+	if from.After(to) {
+		return nil, fmt.Errorf("%w: from date must be before or equal to to date", ErrInvalidInput)
+	}
+
+	templates, err := s.repo.ListRecurringTemplates(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	generated := make([]taskdomain.Task, 0)
+	for i := range templates {
+		template := templates[i]
+		if template.Recurrence == nil {
+			continue
+		}
+
+		dates, err := template.Recurrence.OccurrencesBetween(from, to)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+
+		for _, scheduledFor := range dates {
+			sourceTaskID := template.ID
+			task := &taskdomain.Task{
+				Title:        template.Title,
+				Description:  template.Description,
+				Status:       template.Status,
+				Kind:         taskdomain.KindGenerated,
+				ScheduledFor: timePtr(scheduledFor),
+				SourceTaskID: &sourceTaskID,
+				CreatedAt:    s.now(),
+				UpdatedAt:    s.now(),
+			}
+
+			created, err := s.repo.CreateGenerated(ctx, task)
+			if err != nil {
+				return nil, err
+			}
+
+			if created != nil {
+				generated = append(generated, *created)
+			}
+		}
+	}
+
+	return generated, nil
 }
 
 func (s *Service) GetByID(ctx context.Context, id int64) (*taskdomain.Task, error) {
@@ -57,17 +113,35 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateInput) (*tas
 		return nil, fmt.Errorf("%w: id must be positive", ErrInvalidInput)
 	}
 
-	normalized, err := validateUpdateInput(input)
+	existing, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	normalized, err := validateUpdateInput(input, s.now())
 	if err != nil {
 		return nil, err
 	}
 
 	model := &taskdomain.Task{
-		ID:          id,
-		Title:       normalized.Title,
-		Description: normalized.Description,
-		Status:      normalized.Status,
-		UpdatedAt:   s.now(),
+		ID:           id,
+		Title:        normalized.Title,
+		Description:  normalized.Description,
+		Status:       normalized.Status,
+		Kind:         existing.Kind,
+		Recurrence:   existing.Recurrence,
+		ScheduledFor: existing.ScheduledFor,
+		SourceTaskID: existing.SourceTaskID,
+		CreatedAt:    existing.CreatedAt,
+		UpdatedAt:    s.now(),
+	}
+
+	if existing.Kind != taskdomain.KindGenerated {
+		model.Recurrence = normalized.Recurrence
+		model.Kind = taskdomain.KindStandard
+		if normalized.Recurrence != nil {
+			model.Kind = taskdomain.KindRecurringTemplate
+		}
 	}
 
 	updated, err := s.repo.Update(ctx, model)
@@ -90,7 +164,7 @@ func (s *Service) List(ctx context.Context) ([]taskdomain.Task, error) {
 	return s.repo.List(ctx)
 }
 
-func validateCreateInput(input CreateInput) (CreateInput, error) {
+func validateCreateInput(input CreateInput, now time.Time) (CreateInput, error) {
 	input.Title = strings.TrimSpace(input.Title)
 	input.Description = strings.TrimSpace(input.Description)
 
@@ -106,10 +180,17 @@ func validateCreateInput(input CreateInput) (CreateInput, error) {
 		return CreateInput{}, fmt.Errorf("%w: invalid status", ErrInvalidInput)
 	}
 
+	recurrence, err := input.Recurrence.Normalize(now)
+	if err != nil {
+		return CreateInput{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+
+	input.Recurrence = recurrence
+
 	return input, nil
 }
 
-func validateUpdateInput(input UpdateInput) (UpdateInput, error) {
+func validateUpdateInput(input UpdateInput, now time.Time) (UpdateInput, error) {
 	input.Title = strings.TrimSpace(input.Title)
 	input.Description = strings.TrimSpace(input.Description)
 
@@ -121,5 +202,20 @@ func validateUpdateInput(input UpdateInput) (UpdateInput, error) {
 		return UpdateInput{}, fmt.Errorf("%w: invalid status", ErrInvalidInput)
 	}
 
+	recurrence, err := input.Recurrence.Normalize(now)
+	if err != nil {
+		return UpdateInput{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+
+	input.Recurrence = recurrence
+
 	return input, nil
+}
+
+func normalizeDate(value time.Time) time.Time {
+	return time.Date(value.UTC().Year(), value.UTC().Month(), value.UTC().Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func timePtr(value time.Time) *time.Time {
+	return &value
 }
