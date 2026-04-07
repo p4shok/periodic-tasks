@@ -1,92 +1,49 @@
 # Task Service
 
-Сервис для управления задачами с HTTP API на Go.
+This service now supports recurring healthcare staff tasks in addition to the existing task CRUD operations.
 
-## Требования
+## What was added
 
-- Go `1.23+`
-- Docker и Docker Compose
+- Recurrence rules for:
+  - `daily` with `every_n_days`
+  - `monthly` with `day_of_month` from `1` to `30`
+  - `specific_dates`
+  - `day_parity` with `even` or `odd`
+- Task classification:
+  - `standard` for regular tasks
+  - `recurring_template` for tasks that define a schedule
+  - `generated` for concrete tracker tasks created from a template
+- Occurrence generation endpoint:
+  - `POST /api/v1/tasks/generate?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-## Быстрый запуск через Docker Compose
+## How it works
 
-```bash
-docker compose up --build
-```
+Recurring tasks are stored as templates with recurrence settings. The service does not blindly pre-create future tasks.
 
-После запуска сервис будет доступен по адресу `http://localhost:8080`.
+Instead, it:
 
-Если `postgres` уже запускался ранее со старой схемой, пересоздай volume:
+1. Validates and stores the recurrence rule on task creation or update.
+2. Expands the rule into concrete dates for a requested period.
+3. Creates concrete `generated` tasks for those dates.
+4. Prevents duplicates for the same template and date.
 
-```bash
-docker compose down -v
-docker compose up --build
-```
+This means the scheduling behavior is deterministic, testable, and safe to run repeatedly for the same date range.
 
-Причина в том, что SQL-файл из `migrations/0001_create_tasks.up.sql` монтируется в `docker-entrypoint-initdb.d` и применяется только при инициализации пустого data volume.
+## Approaches used
 
-## Swagger
+- `SOLID`: recurrence logic is separated from transport and persistence concerns.
+- `OOP`: behavior is centered around domain models and service/repository abstractions.
+- `Clean Architecture`: domain, use case, repository, and transport layers remain isolated.
+- Template + materialization approach: recurring tasks are stored as rules, and tracker tasks are generated on demand.
+- Idempotent generation: duplicate generated tasks are avoided at the database level.
+- Validation-first design: each recurrence type is normalized and checked before persistence.
+- Test-driven verification for core logic: recurrence expansion and generation behavior are covered by unit tests.
 
-Swagger UI:
-
-```text
-http://localhost:8080/swagger/
-```
-
-OpenAPI JSON:
-
-```text
-http://localhost:8080/swagger/openapi.json
-```
-
-## API
-
-Базовый префикс API:
-
-```text
-/api/v1
-```
-
-Основные маршруты:
+## Main API points
 
 - `POST /api/v1/tasks`
 - `GET /api/v1/tasks`
-- `POST /api/v1/tasks/generate?from=YYYY-MM-DD&to=YYYY-MM-DD`
 - `GET /api/v1/tasks/{id}`
 - `PUT /api/v1/tasks/{id}`
 - `DELETE /api/v1/tasks/{id}`
-
-## Recurrence
-
-Для задачи можно передать объект `recurrence` в `POST /api/v1/tasks` и `PUT /api/v1/tasks/{id}`.
-
-Поддерживаемые типы:
-
-- `daily` c полем `every_n_days`
-- `monthly` c полем `day_of_month` от `1` до `30`
-- `specific_dates` c массивом `specific_dates`
-- `day_parity` c полем `parity`: `even` или `odd`
-
-Для правил `daily`, `monthly` и `day_parity` можно дополнительно передать `starts_on`. Если его не передать, сервис использует дату создания задачи как стартовую точку.
-
-Пример recurring task:
-
-```json
-{
-  "title": "Patient rounds",
-  "description": "Morning rounds in ward A",
-  "status": "new",
-  "recurrence": {
-    "type": "daily",
-    "every_n_days": 2,
-    "starts_on": "2026-04-01"
-  }
-}
-```
-
-Recurring tasks сохраняются как шаблоны. Чтобы создать конкретные экземпляры задач в трекере за период, вызови:
-
-```text
-POST /api/v1/tasks/generate?from=2026-04-01&to=2026-04-30
-```
-
-Сервис создаёт задачи типа `generated` и не дублирует одну и ту же дату для одного и того же шаблона.
+- `POST /api/v1/tasks/generate?from=YYYY-MM-DD&to=YYYY-MM-DD`
