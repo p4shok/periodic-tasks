@@ -1,45 +1,45 @@
-# Task Service
+# Сервис задач
 
-This service now supports recurring healthcare staff tasks in addition to the existing task CRUD operations.
+Этот сервис теперь поддерживает периодические задачи для медицинского персонала в дополнение к существующим CRUD-операциям над задачами.
 
-## What was added
+## Что было добавлено
 
-- Recurrence rules for:
-  - `daily` with `every_n_days`
-  - `monthly` with `day_of_month` from `1` to `30`
+- Правила повторения для:
+  - `daily` с полем `every_n_days`
+  - `monthly` с полем `day_of_month` от `1` до `30`
   - `specific_dates`
-  - `day_parity` with `even` or `odd`
-- Task classification:
-  - `standard` for regular tasks
-  - `recurring_template` for tasks that define a schedule
-  - `generated` for concrete tracker tasks created from a template
-- Occurrence generation endpoint:
+  - `day_parity` со значением `even` или `odd`
+- Классификация задач:
+  - `standard` для обычных задач
+  - `recurring_template` для задач, которые задают расписание
+  - `generated` для конкретных задач в трекере, созданных из шаблона
+- Эндпоинт для генерации вхождений:
   - `POST /api/v1/tasks/generate?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-## How it works
+## Как это работает
 
-Recurring tasks are stored as templates with recurrence settings. The service does not blindly pre-create future tasks.
+Периодические задачи хранятся как шаблоны с настройками повторения. Сервис не создает все будущие задачи заранее без разбора.
 
-Instead, it:
+Вместо этого он:
 
-1. Validates and stores the recurrence rule on task creation or update.
-2. Expands the rule into concrete dates for a requested period.
-3. Creates concrete `generated` tasks for those dates.
-4. Prevents duplicates for the same template and date.
+1. Проверяет и сохраняет правило повторения при создании или обновлении задачи.
+2. Разворачивает правило в конкретные даты для запрошенного периода.
+3. Создает конкретные задачи типа `generated` для этих дат.
+4. Не допускает дубликатов для одного и того же шаблона и даты.
 
-This means the scheduling behavior is deterministic, testable, and safe to run repeatedly for the same date range.
+Это означает, что поведение планирования является детерминированным, тестируемым и безопасным при повторном запуске для одного и того же диапазона дат.
 
-## Approaches used
+## Использованные подходы
 
-- `SOLID`: recurrence logic is separated from transport and persistence concerns.
-- `OOP`: behavior is centered around domain models and service/repository abstractions.
-- `Clean Architecture`: domain, use case, repository, and transport layers remain isolated.
-- Template + materialization approach: recurring tasks are stored as rules, and tracker tasks are generated on demand.
-- Idempotent generation: duplicate generated tasks are avoided at the database level.
-- Validation-first design: each recurrence type is normalized and checked before persistence.
-- Test-driven verification for core logic: recurrence expansion and generation behavior are covered by unit tests.
+- `SOLID`: логика повторения отделена от транспортного слоя и слоя хранения данных.
+- `OOP`: поведение строится вокруг доменных моделей и абстракций service/repository.
+- `Clean Architecture`: доменный слой, use case, repository и transport остаются изолированными.
+- Подход шаблон + материализация: периодические задачи хранятся как правила, а конкретные задачи в трекере генерируются по запросу.
+- Идемпотентная генерация: дублирующиеся сгенерированные задачи предотвращаются на уровне базы данных.
+- Подход validation-first: каждый тип повторения нормализуется и проверяется до сохранения.
+- Проверка ключевой логики тестами: разворачивание повторений и поведение генерации покрыты unit-тестами.
 
-## Main API points
+## Основные API-методы
 
 - `POST /api/v1/tasks`
 - `GET /api/v1/tasks`
